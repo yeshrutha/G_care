@@ -1,3 +1,6 @@
+import { apiFetch } from '@/lib/api';
+import { useAppStore } from '@/store';
+import { reminderDetails } from '@/lib/watchReminders.js';
 import { useToast } from '@/hooks/use-toast';
 import React, { useState, useRef } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
@@ -133,9 +136,10 @@ const ReminderCard: React.FC<{ reminder: Reminder; onVerify: () => void; onDelet
 };
 
 const RemindersTab: React.FC = () => {
-  const { reminders, addReminder, verifyReminder, removeReminder, updateReminder } = useGuardianStore();
+  const { reminders, verifyReminder, removeReminder } = useGuardianStore();
   const {toast}=useToast();
   const [addOpen, setAddOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [reminderType, setReminderType] = useState<string>('medication');
   const [photoPreview, setPhotoPreview] = useState<string>('');
   const [editingReminderId, setEditingReminderId] = useState<string | null>(null);
@@ -178,9 +182,17 @@ const RemindersTab: React.FC = () => {
     setAddOpen(true);
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    if(saving)return;
+    const existing=reminders.find(r=>r.id===editingReminderId);
+    const patients=useAppStore.getState().demoElders;
+    const elderId=existing?.elderId || (patients.length===1?patients[0].id:undefined);
+    if(!elderId){toast({title:'Unable to save reminder',description:'A single assigned patient is required.',variant:'destructive'});return;}
+    setSaving(true);
+    try {
     const reminderPayload: Reminder = {
       id: editingReminderId || `rem-${Date.now()}`,
+      elderId,
       type: reminderType as Reminder['type'],
       title: form.title || form.pillName || form.mealType || form.routineDescription || 'Reminder',
       time: form.time,
@@ -193,24 +205,27 @@ const RemindersTab: React.FC = () => {
       ...(reminderType === 'appointment' && { doctorName: form.doctorName, hospitalName: form.hospitalName, appointmentDate: form.appointmentDate }),
     };
 
-    if (editingReminderId) {
-      updateReminder(editingReminderId, reminderPayload);
-      triggerAlert('notification');
-    } else {
-      addReminder(reminderPayload);
-      triggerAlert('reminder');
-    }
-
-    setAddOpen(false);
-    resetForm();
+    if(editingReminderId && !editingReminderId.startsWith('alarm-'))throw new Error('Edit this medication schedule in Medications.');
+    const rawId=editingReminderId?editingReminderId.slice(6):reminderPayload.id;
+    const details={kind:'guardian-reminder-v1',photo:form.photo,pillName:form.pillName,dosage:form.dosage,mealType:form.mealType,routineDescription:form.routineDescription,videoUrl:form.videoUrl,hospitalName:form.hospitalName};
+    const payload={id:rawId,elderId,title:reminderPayload.title,time:form.time,type:reminderType,repeat:form.repeat,status:'Scheduled',notes:JSON.stringify(details),...((form.appointmentDate||form.repeat==='once')?{appointmentDate:form.appointmentDate||new Date().toLocaleDateString('en-CA')}:{}),...(form.doctorName?{doctorName:form.doctorName}:{})};
+    const saved=await apiFetch<any>('/alarms'+(editingReminderId?'/'+encodeURIComponent(rawId):''),{method:editingReminderId?'PUT':'POST',body:JSON.stringify(payload)});
+    const durable={...reminderPayload,...reminderDetails(saved),id:'alarm-'+saved.id,verified:false};
+    useGuardianStore.setState(s=>({reminders:[...s.reminders.filter(r=>r.id!==durable.id&&r.id!==editingReminderId),durable]}));
+    triggerAlert('notification');
+    toast({title:'Reminder saved',description:'Saved for the patient watch.'});
+    setAddOpen(false);resetForm();
+    }catch(error){toast({title:'Unable to save reminder',description:error instanceof Error?error.message:'Please try again.',variant:'destructive'});}finally{setSaving(false);}
   };
+
+  const handleDelete=async(id:string)=>{try{if(!id.startsWith('alarm-'))throw new Error('Delete this medication schedule in Medications.');await apiFetch('/alarms/'+encodeURIComponent(id.slice(6)),{method:'DELETE'});removeReminder(id);}catch(error){toast({title:'Unable to delete reminder',description:error instanceof Error?error.message:'Please try again.',variant:'destructive'});}};
 
   const handleVerify = async (id: string) => {
     if (!(await verifyReminder(id))) {toast({title:'Unable to save acknowledgement',description:'Please try again.',variant:'destructive'});return;}
     triggerAlert('notification');
   };
 
-  const filterReminders = (type: string) => reminders.filter(r => r.type === type);
+  const filterReminders = (type: string) => reminders.map(reminderDetails).filter(r => r.type === type);
   const updateFormTime = (updates: Partial<TimeParts12Hour>) => {
     setForm((currentForm) => ({
       ...currentForm,
@@ -375,7 +390,7 @@ const RemindersTab: React.FC = () => {
                 </div>
               </div>
 
-              <Button className="w-full bg-teal hover:bg-teal/90 text-primary-foreground rounded-xl h-11" onClick={handleSave}>
+              <Button className="w-full bg-teal hover:bg-teal/90 text-primary-foreground rounded-xl h-11" disabled={saving} onClick={handleSave}>
                 <Check className="h-4 w-4 mr-1" /> {editingReminderId ? 'Update Reminder' : 'Save Reminder'}
               </Button>
             </div>
@@ -406,7 +421,7 @@ const RemindersTab: React.FC = () => {
                   key={r.id}
                   reminder={r}
                   onVerify={() => handleVerify(r.id)}
-                  onDelete={() => removeReminder(r.id)}
+                  onDelete={() => handleDelete(r.id)}
                   onEdit={() => openEditDialog(r)}
                 />
               ))

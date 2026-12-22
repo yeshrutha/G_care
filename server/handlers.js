@@ -86,7 +86,7 @@ const alarmSchema = z.object({
   time: z.string().min(1),
   type: z.enum(['medication', 'food', 'activity', 'appointment']),
   status: z.enum(['Due soon', 'Scheduled', 'Paused']).default('Scheduled'),
-  notes: z.string().max(500).default(''),
+  notes: z.string().max(220000).default(''),
   appointmentId: z.string().optional(),
   appointmentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   appointmentTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
