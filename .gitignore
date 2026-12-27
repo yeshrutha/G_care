@@ -90,3 +90,6 @@ dev-dist/
 *.pid
 *.seed
 *.pid.lock
+
+# Project reports stay local
+/Reports/
