@@ -104,3 +104,6 @@ data/verification-proofs/
 **/verification-proofs/
 
 owner-dist/
+
+# Project reports stay local
+/Reports/
